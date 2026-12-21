@@ -5,11 +5,12 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
+import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
+import net.minecraft.enchantment.Enchantments;
 import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
-import net.minecraft.enchantment.Enchantments;
 import net.minecraft.text.Text;
 
 import java.util.ArrayList;
@@ -20,13 +21,16 @@ import java.util.List;
  * /math <number> -> pretend you have that many bottles
  *
  * Mending: 1 XP = 2 durability. XP bottle = 3-11 XP (avg 7) = ~14 durability.
+ * Each run plans ONE batch (max 64 bottles). Throw them, then run /math again.
  */
 public class MathMod implements ClientModInitializer {
     private static final double DUR_PER_BOTTLE = 14.0;
+    private static final int BATCH = 64;
     private static final EquipmentSlot[] SLOTS = {
             EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET
     };
-    private static final String[] NAMES = {"Helmet", "Chestplate", "Leggings", "Boots"};
+    private static final String[] NAMES = {"HELMET", "CHESTPLATE", "LEGGINGS", "BOOTS"};
+    private static final String[] SHORT = {"H", "C", "L", "B"};
 
     @Override
     public void onInitializeClient() {
@@ -43,15 +47,19 @@ public class MathMod implements ClientModInitializer {
                 .anyMatch(e -> e.matchesKey(Enchantments.MENDING));
     }
 
+    private static void say(FabricClientCommandSource src, String s) {
+        src.sendFeedback(Text.literal(s));
+    }
+
     private static int run(FabricClientCommandSource src, int override) {
         ClientPlayerEntity p = src.getPlayer();
 
-        int bottles = override;
-        if (bottles < 0) {
-            bottles = 0;
+        int total = override;
+        if (total < 0) {
+            total = 0;
             for (int i = 0; i < p.getInventory().size(); i++) {
                 ItemStack s = p.getInventory().getStack(i);
-                if (s.isOf(Items.EXPERIENCE_BOTTLE)) bottles += s.getCount();
+                if (s.isOf(Items.EXPERIENCE_BOTTLE)) total += s.getCount();
             }
         }
 
@@ -67,18 +75,23 @@ public class MathMod implements ClientModInitializer {
         }
 
         if (idx.isEmpty()) {
-            src.sendFeedback(Text.literal("§e[Math] No worn armor with Mending needs repairing."));
+            say(src, "§l§a[MATH] Nothing to repair: no damaged Mending armor worn.");
             return 1;
         }
-        if (bottles == 0) {
-            src.sendFeedback(Text.literal("§e[Math] You have no XP bottles."));
+        if (total == 0) {
+            say(src, "§l§c[MATH] You have no XP bottles.");
             return 1;
         }
 
         int n = idx.size();
-        double budget = bottles * DUR_PER_BOTTLE;
+        double missing = 0;
+        for (int i = 0; i < n; i++) missing += max.get(i) - dur.get(i);
+        int needFull = (int) Math.ceil(missing / DUR_PER_BOTTLE);
 
-        // Find the level L everything gets raised to (capped at each piece's max).
+        int batch = Math.min(total, BATCH);
+        double budget = batch * DUR_PER_BOTTLE;
+
+        // Water-fill: raise the lowest pieces first until the batch runs out.
         double top = 0;
         for (double m : max) top = Math.max(top, m);
         double level;
@@ -101,12 +114,11 @@ public class MathMod implements ClientModInitializer {
             sum += exact[i];
         }
 
-        // Round to whole bottles so the total stays correct (largest remainder).
-        int total = (int) Math.min(bottles, Math.round(sum));
+        int toUse = (int) Math.min(batch, Math.round(sum));
         int[] give = new int[n];
         int used = 0;
         for (int i = 0; i < n; i++) { give[i] = (int) Math.floor(exact[i]); used += give[i]; }
-        while (used < total) {
+        while (used < toUse) {
             int best = -1; double bestFrac = -1;
             for (int i = 0; i < n; i++) {
                 double frac = exact[i] - give[i];
@@ -115,13 +127,38 @@ public class MathMod implements ClientModInitializer {
             give[best]++; used++;
         }
 
-        src.sendFeedback(Text.literal("§6[Math] §fYou have §b" + bottles + " §fXP bottles (~14 durability each)"));
+        int left = total - used;
+
+        // ---- Chat (bold, bright) ----
+        say(src, "§l§6========== [MATH] ==========");
+        say(src, "§l§fBottles: §b" + total + " §f| Full repair needs: §b" + needFull
+                + " §f| Missing dura: §b" + (int) Math.round(missing));
+        if (total >= needFull) {
+            say(src, "§l§aYOU HAVE ENOUGH FOR A FULL REPAIR! Spare: " + (total - needFull));
+        } else {
+            say(src, "§l§eShort by " + (needFull - total) + " bottles for a full repair");
+        }
+        say(src, "§l§d>>> THROW NOW (one piece at a time):");
+        StringBuilder title = new StringBuilder();
         for (int i = 0; i < n; i++) {
             double after = Math.min(max.get(i), dur.get(i) + give[i] * DUR_PER_BOTTLE);
-            src.sendFeedback(Text.literal("§7- §f" + NAMES[idx.get(i)] + ": §a" + give[i]
-                    + " bottles §7(" + (int) Math.round(dur.get(i)) + " -> ~" + (int) Math.round(after) + ")"));
+            say(src, "§l§a" + NAMES[idx.get(i)] + ": §e" + give[i] + " BOTTLES §7("
+                    + (int) Math.round(dur.get(i)) + " -> ~" + (int) Math.round(after) + ")");
+            if (give[i] > 0) {
+                if (title.length() > 0) title.append("  ");
+                title.append(SHORT[idx.get(i)]).append(give[i]);
+            }
         }
-        src.sendFeedback(Text.literal("§7Tip: wear only one piece at a time and throw its bottles at your feet. Results are averages (bottles give 3-11 XP)."));
+        say(src, "§l§fUsed this run: §b" + used + " §f| Left after: §b" + left
+                + (left > 0 ? " §f-> run §6/math §fagain after throwing" : ""));
+        say(src, "§l§6==============================");
+
+        // ---- Big title in the middle of the screen ----
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (title.length() == 0) title.append("DONE");
+        mc.inGameHud.setTitleTicks(5, 100, 15);
+        mc.inGameHud.setTitle(Text.literal("§l§e" + title));
+        mc.inGameHud.setSubtitle(Text.literal("§l§aH=Helm C=Chest L=Legs B=Boots  | left: " + left));
         return 1;
     }
 
