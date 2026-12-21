@@ -156,7 +156,7 @@ public class MathMod implements ClientModInitializer {
         // ---- Big title in the middle of the screen ----
         MinecraftClient mc = MinecraftClient.getInstance();
         if (title.length() == 0) title.append("DONE");
-        mc.inGameHud.setTitleTicks(5, 100, 15);
+        mc.inGameHud.setTitleTicks(5, 700, 15);
         mc.inGameHud.setTitle(Text.literal("§l§e" + title));
         mc.inGameHud.setSubtitle(Text.literal("§l§aH=Helm C=Chest L=Legs B=Boots  | left: " + left));
         return 1;
