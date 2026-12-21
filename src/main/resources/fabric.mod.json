@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "math",
+  "version": "${version}",
+  "name": "Math",
+  "description": "Type /math to see how many XP bottles each armor piece needs so all durability evens out with Mending.",
+  "authors": ["You"],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["com.math.MathMod"]
+  },
+  "depends": {
+    "fabricloader": ">=0.18.1",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
